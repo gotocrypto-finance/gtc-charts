@@ -14,6 +14,21 @@ entries:
   simplex-smp:
   - apiVersion: v2
     appVersion: 7.0.1
+    created: "2026-12-08T17:32:12.541352531Z"
+    description: A persistent SimpleX Messaging Protocol relay
+    digest: c8b57a147d4d370ffb78bde04126b676c3c8db6b94d0b395f17af40060223e61
+    home: https://simplex.chat
+    maintainers:
+    - name: GoToCrypto Finance
+    name: simplex-smp
+    sources:
+    - https://github.com/simplex-chat/simplexmq
+    type: application
+    urls:
+    - https://github.com/gotocrypto-finance/gtc-charts/releases/download/simplex-smp-0.3.1/simplex-smp-0.3.1.tgz
+    version: 0.3.1
+  - apiVersion: v2
+    appVersion: 7.0.1
     created: "2026-12-08T17:17:34.878837515Z"
     description: A persistent SimpleX Messaging Protocol relay
     digest: 36bdfffda6c841c912b7073380616c0a6ce3fe978d91a152b2941f3d6f37cdfc
@@ -57,4 +72,4 @@ entries:
     urls:
     - https://github.com/gotocrypto-finance/gtc-charts/releases/download/simplex-smp-0.1.0/simplex-smp-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-08T17:17:34.87886654Z"
+generated: "2026-12-08T17:32:12.541374863Z"
