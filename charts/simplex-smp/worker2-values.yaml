@@ -1,0 +1,23 @@
+server:
+  address: s.gotocrypto.finance
+  existingSecret: simplex-server-auth
+
+nodeSelector:
+  kubernetes.io/hostname: worker2
+
+service:
+  type: NodePort
+  nodePort: 30281
+  externalTrafficPolicy: Local
+
+xftp:
+  enabled: true
+  existingSecret: simplex-server-auth
+
+chatRelay:
+  enabled: true
+
+turn:
+  enabled: true
+  existingSecret: simplex-turn-auth
+  # Set turn.publicIP to the public IPv4 of worker2 at install time.

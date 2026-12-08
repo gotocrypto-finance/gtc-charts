@@ -19,6 +19,41 @@ service:
   annotations: {}
   externalTrafficPolicy: Cluster
   loadBalancerIP: ""
+  nodePort: null
+
+nodeSelector: {}
+
+xftp:
+  enabled: false
+  image: simplexchat/xftp-server:v7.0.1
+  quota: 8gb
+  nodePort: 30443
+  existingSecret: ""
+  existingSecretKey: XFTP_PASS
+
+chatRelay:
+  enabled: false
+  displayName: GTC Relay
+  version: v7.1.5
+  # Ubuntu 24.04 release binaries, verified in the download init container.
+  sha256:
+    x86_64: c390d77490a8233ef7ddd83c755258df5b2f8b91e80da77847f70a74dc39e26d
+    aarch64: 508ea0c8f98eaa3b44fcc3250e085909d4ba46655f040404cac637f29d238365
+  downloaderImage: curlimages/curl:8.17.0
+  # Custom public TCP ports placed in the relay's server addresses.
+  smpPublicPort: 30281
+  xftpPublicPort: 30443
+
+turn:
+  enabled: false
+  image: coturn/coturn:4.19.1
+  port: 33478
+  minPort: 49160
+  maxPort: 49200
+  publicIP: ""
+  # Defaults to publicIP. Use the interface IPv4 if the node is behind NAT.
+  listenIP: ""
+  existingSecret: ""
 
 persistence:
   # One volume contains separate config/ and state/ directories. Disabling it

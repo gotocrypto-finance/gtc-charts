@@ -4,5 +4,13 @@ External address:
   kubectl -n {{ .Release.Namespace }} get service {{ include "simplex-smp.fullname" . }}
 
 Server address for the SimpleX client:
-  kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "simplex-smp.fullname" . }} | grep 'Server address:'
+  kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "simplex-smp.fullname" . }} -c smp-server | grep 'Server address:'
+{{- if .Values.xftp.enabled }}
+XFTP server address:
+  kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "simplex-smp.fullname" . }} -c xftp-server | grep 'Server address:'
+{{- end }}
+{{- if .Values.chatRelay.enabled }}
+Chat Relay:
+  kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "simplex-smp.fullname" . }} -c chat-relay
+{{- end }}
 

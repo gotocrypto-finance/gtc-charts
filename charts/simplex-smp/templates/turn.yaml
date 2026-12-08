@@ -1,0 +1,89 @@
+{{- if .Values.turn.enabled }}
+{{- $ip := required "turn.publicIP must be worker2's public IPv4" .Values.turn.publicIP }}
+{{- $secret := required "turn.existingSecret must contain TURN_USERNAME and TURN_PASSWORD" .Values.turn.existingSecret }}
+{{- if not .Values.nodeSelector }}
+{{- fail "turn.enabled requires nodeSelector to pin TURN to the node assigned turn.publicIP" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "simplex-smp.fullname" . }}-turn
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: simplex-turn
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: simplex-turn
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      automountServiceAccountToken: false
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: coturn
+          image: {{ .Values.turn.image | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              case "$TURN_USERNAME" in ""|*[!A-Za-z0-9_-]*) exit 1 ;; esac
+              case "$TURN_PASSWORD" in ""|*[!A-Za-z0-9_-]*) exit 1 ;; esac
+              umask 077
+              printf 'user=%s:%s\n' "$TURN_USERNAME" "$TURN_PASSWORD" >/tmp/turnserver.conf
+              advertised_ip="$TURN_PUBLIC_IP"
+              if [ "$TURN_PUBLIC_IP" != "$TURN_LISTEN_IP" ]; then
+                advertised_ip="$TURN_PUBLIC_IP/$TURN_LISTEN_IP"
+              fi
+              exec /usr/bin/turnserver -c /tmp/turnserver.conf \
+                --realm "$TURN_REALM" --lt-cred-mech --fingerprint \
+                --listening-ip "$TURN_LISTEN_IP" --relay-ip "$TURN_LISTEN_IP" \
+                --external-ip "$advertised_ip" \
+                --listening-port "$TURN_PORT" --min-port "$TURN_MIN_PORT" --max-port "$TURN_MAX_PORT" \
+                --no-tls --no-tcp-relay --no-multicast-peers \
+                --denied-peer-ip=0.0.0.0-0.255.255.255 \
+                --denied-peer-ip=10.0.0.0-10.255.255.255 \
+                --denied-peer-ip=100.64.0.0-100.127.255.255 \
+                --denied-peer-ip=127.0.0.0-127.255.255.255 \
+                --denied-peer-ip=169.254.0.0-169.254.255.255 \
+                --denied-peer-ip=172.16.0.0-172.31.255.255 \
+                --denied-peer-ip=192.168.0.0-192.168.255.255 \
+                --pidfile /tmp/turnserver.pid --log-file=stdout
+          env:
+            - name: TURN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: TURN_USERNAME
+            - name: TURN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: TURN_PASSWORD
+            - name: TURN_REALM
+              value: {{ .Values.server.address | quote }}
+            - name: TURN_PUBLIC_IP
+              value: {{ $ip | quote }}
+            - name: TURN_LISTEN_IP
+              value: {{ default $ip .Values.turn.listenIP | quote }}
+            - name: TURN_PORT
+              value: {{ .Values.turn.port | quote }}
+            - name: TURN_MIN_PORT
+              value: {{ .Values.turn.minPort | quote }}
+            - name: TURN_MAX_PORT
+              value: {{ .Values.turn.maxPort | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              host: {{ default $ip .Values.turn.listenIP | quote }}
+              port: {{ .Values.turn.port }}
+{{- end }}

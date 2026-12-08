@@ -1,3 +1,6 @@
+{{- if and .Values.chatRelay.enabled (not .Values.xftp.enabled) }}
+{{- fail "chatRelay.enabled requires xftp.enabled to use only your own file server" }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -15,6 +18,11 @@ spec:
       labels:
         {{- include "simplex-smp.selectorLabels" . | nindent 8 }}
     spec:
+      automountServiceAccountToken: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -25,15 +33,49 @@ spec:
           command:
             - /bin/sh
             - -ec
-            - mkdir -p /data/config /data/state
+            - |
+              mkdir -p /data/config /data/state
+              {{- if .Values.xftp.enabled }}
+              mkdir -p /data/xftp/config /data/xftp/state /data/xftp/files
+              {{- end }}
+              {{- if .Values.chatRelay.enabled }}
+              mkdir -p /data/chat-relay
+              chown 1000:1000 /data/chat-relay
+              {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop:
                 - ALL
+              {{- if .Values.chatRelay.enabled }}
+              add:
+                - CHOWN
+              {{- end }}
           volumeMounts:
             - name: data
               mountPath: /data
+        {{- if .Values.chatRelay.enabled }}
+        - name: download-chat-relay
+          image: {{ .Values.chatRelay.downloaderImage | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              arch=$(uname -m)
+              case "$arch" in
+                x86_64) checksum={{ .Values.chatRelay.sha256.x86_64 | squote }} ;;
+                aarch64) checksum={{ .Values.chatRelay.sha256.aarch64 | squote }} ;;
+                *) echo "Unsupported SimpleX Chat architecture: $arch" >&2; exit 1 ;;
+              esac
+              curl -fsSL --retry 3 -o /cli/simplex-chat "https://github.com/simplex-chat/simplex-chat/releases/download/$RELAY_VERSION/simplex-chat-ubuntu-24_04-$arch"
+              printf '%s  %s\n' "$checksum" /cli/simplex-chat | sha256sum -c -
+              chmod 0755 /cli/simplex-chat
+          env:
+            - name: RELAY_VERSION
+              value: {{ .Values.chatRelay.version | quote }}
+          volumeMounts:
+            - name: relay-cli
+              mountPath: /cli
+        {{- end }}
       containers:
         - name: smp-server
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -88,10 +130,22 @@ spec:
             - name: data
               mountPath: /var/opt/simplex
               subPath: state
-      {{- if not .Values.persistence.enabled }}
+        {{- if .Values.xftp.enabled }}
+        {{- include "simplex-smp.xftpContainer" . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.chatRelay.enabled }}
+        {{- include "simplex-smp.relayContainer" . | nindent 8 }}
+        {{- end }}
+      {{- if or (not .Values.persistence.enabled) .Values.chatRelay.enabled }}
       volumes:
+        {{- if not .Values.persistence.enabled }}
         - name: data
           emptyDir: {}
+        {{- end }}
+        {{- if .Values.chatRelay.enabled }}
+        - name: relay-cli
+          emptyDir: {}
+        {{- end }}
       {{- end }}
   {{- if .Values.persistence.enabled }}
   volumeClaimTemplates:

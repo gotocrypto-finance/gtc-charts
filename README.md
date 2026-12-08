@@ -19,6 +19,7 @@ helm upgrade --install simplex-smp gtc/simplex-smp \
 ```
 
 See [`charts/simplex-smp/README.md`](charts/simplex-smp/README.md) for networking, storage and configuration details.
+For SMP, XFTP, Chat Relay and TURN on worker2, use the [full-stack instructions](charts/simplex-smp/README.md#full-stack-on-worker2).
 
 ## Publishing
 

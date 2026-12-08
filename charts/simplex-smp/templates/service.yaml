@@ -23,4 +23,16 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: smp
       protocol: TCP
+      {{- if and (ne .Values.service.type "ClusterIP") .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
+    {{- if .Values.xftp.enabled }}
+    - name: xftp
+      port: 443
+      targetPort: xftp
+      protocol: TCP
+      {{- if and (ne .Values.service.type "ClusterIP") .Values.xftp.nodePort }}
+      nodePort: {{ .Values.xftp.nodePort }}
+      {{- end }}
+    {{- end }}
 
