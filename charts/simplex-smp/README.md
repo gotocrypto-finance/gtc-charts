@@ -4,9 +4,23 @@ Deploys an SMP relay and optionally XFTP for attachments, Chat Relay for channel
 
 ## Full stack on worker2
 
-Use the [worker2 values](worker2-values.yaml) with a fresh install. Verify the node label with
-`kubectl get nodes -L kubernetes.io/hostname`, and set the DNS A record for
-`s.gotocrypto.finance` to worker2's public IPv4.
+Use chart `0.3.1` or later for this setup. Version `0.3.1` includes the
+`NET_BIND_SERVICE` capability required to execute the coturn binary.
+
+### 1. Prepare Kubernetes, DNS and the firewall
+
+```sh
+kubectl config current-context
+kubectl get nodes -L kubernetes.io/hostname
+kubectl get storageclass
+helm list -n simplex
+```
+
+Confirm that the target node has the label `kubernetes.io/hostname=worker2`.
+Set a DNS-only A record for `s.gotocrypto.finance` to its public IPv4 address.
+If you use Cloudflare, leave the HTTP proxy disabled for this record. The
+namespace must allow the TURN pod to use `hostNetwork`. The StatefulSet
+requires a default StorageClass or an explicit `persistence.storageClass`.
 
 Allow inbound traffic to worker2 in the Hetzner firewall and on the host:
 
@@ -19,44 +33,132 @@ Allow inbound traffic to worker2 in the Hetzner firewall and on the host:
 
 Chat Relay creates its address on your SMP server and uses your XFTP. It shares the application pod and needs no separate inbound port. The pod needs to be able to reach the public SMP and XFTP endpoints. No HTTP ingress is required. TURN runs in its own pod with host networking, so the namespace must allow `hostNetwork`. Its listening IP defaults to the public IPv4. For a node behind NAT, set `turn.listenIP` to the interface address and forward TURN ports without changing their numbers.
 
-Prepare these two Kubernetes Secrets in namespace `simplex` before installing:
+### 2. Generate and store the credentials
 
-- `simplex-server-auth` with keys `PASS` and `XFTP_PASS` for SMP and XFTP. Use separate random alphanumeric passwords.
-- `simplex-turn-auth` with keys `TURN_USERNAME` and `TURN_PASSWORD`. Generate a strong password. Use only letters, digits, underscores and hyphens.
+Run the following on the machine where you run `kubectl`. It uses OpenSSL
+to generate three independent passwords and passes them to Kubernetes over
+stdin. The values stay out of Helm arguments and command history.
 
 ```sh
-helm install simplex-smp ./charts/simplex-smp -n simplex --create-namespace \
-  -f ./charts/simplex-smp/worker2-values.yaml \
-  --set-string turn.publicIP=PUBLIC_IPV4_WORKER2
+(
+  set -eu
+  kubectl get namespace simplex >/dev/null || kubectl create namespace simplex
+
+  smp_pass=$(openssl rand -hex 24)
+  xftp_pass=$(openssl rand -hex 24)
+  printf 'PASS=%s\nXFTP_PASS=%s\n' "$smp_pass" "$xftp_pass" |
+    kubectl -n simplex create secret generic simplex-server-auth \
+      --from-env-file=/dev/stdin
+
+  turn_pass=$(openssl rand -hex 24)
+  printf 'TURN_USERNAME=simplex\nTURN_PASSWORD=%s\n' "$turn_pass" |
+    kubectl -n simplex create secret generic simplex-turn-auth \
+      --from-env-file=/dev/stdin
+)
+
+kubectl -n simplex get secret simplex-server-auth simplex-turn-auth
 ```
 
-For an existing release, uninstall it before a clean install. StatefulSet PVCs
-are retained by default. Keep the existing claim if you want to reuse the
-SMP identity and it can mount on worker2. For a fresh identity, back up and
-delete only the old SimpleX claim, or install under a new release name.
+For a retry, run only the creation block for the missing Secret. If you reuse
+an initialized PVC, keep the SMP and XFTP passwords already stored in the
+server configuration. The containers use those Secret values on first
+initialization.
+
+### 3. Install the chart
+
+From the root of the `gtc-charts` checkout, replace the placeholder with
+worker2's public IPv4 and install with the [worker2 values](worker2-values.yaml).
+
+```sh
+helm install simplex-smp ./charts/simplex-smp -n simplex \
+  -f ./charts/simplex-smp/worker2-values.yaml \
+  --set-string turn.publicIP=PUBLIC_IPV4_WORKER2 \
+  --wait --timeout 10m
+```
+
+Once your Helm repository lists the release, you can install the same
+version from there. Keep `worker2-values.yaml` from the chart checkout.
+
+```sh
+helm repo update gtc
+helm search repo gtc/simplex-smp --versions
+helm install simplex-smp gtc/simplex-smp --version 0.3.1 -n simplex \
+  -f ./charts/simplex-smp/worker2-values.yaml \
+  --set-string turn.publicIP=PUBLIC_IPV4_WORKER2 \
+  --wait --timeout 10m
+```
+
+An existing `simplex-smp-0.2.x` or `0.3.x` release with a compatible PVC
+can use `helm upgrade` with the same arguments. Preserve the existing
+claim template values and check that its volume can mount on worker2.
+For a clean install, first uninstall the old release. Kubernetes retains
+StatefulSet claims by default. If you want a fresh server identity and empty
+queues, back up and remove only the old SimpleX PVC before reinstalling with
+the same release name.
+
+### 4. Verify the rollout and collect the addresses
 
 ```sh
 kubectl -n simplex get pods,svc,pvc -o wide
-kubectl -n simplex logs statefulset/simplex-smp-simplex-smp -c smp-server
-kubectl -n simplex logs statefulset/simplex-smp-simplex-smp -c xftp-server
+kubectl -n simplex logs statefulset/simplex-smp-simplex-smp -c smp-server |
+  grep 'Server address:'
+kubectl -n simplex logs statefulset/simplex-smp-simplex-smp -c xftp-server |
+  grep 'Server address:'
 kubectl -n simplex logs statefulset/simplex-smp-simplex-smp -c chat-relay
+kubectl -n simplex logs deployment/simplex-smp-simplex-smp-turn -c coturn --tail=40
 ```
 
-In the app, add the logged SMP and XFTP addresses in **Network & servers → Your servers**. Use
-`:30281` and `:30443` respectively after the hostname when the log omits the public port.
-Add the address printed by `chat-relay` as a **Chat relay** on clients with channel support.
-Treat SMP and XFTP URLs containing upload or queue creation passwords as credentials.
+Check that both pods are ready on `worker2`, the PVC is `Bound`, and the Service
+shows NodePorts `30281` and `30443`. Save the Chat Relay link printed at
+first start. Keep SMP and XFTP URLs containing passwords private.
 
-On both devices, set **Audio & video calls → WebRTC ICE servers** to your own ICE servers:
+### 5. Configure messages, files and channels in SimpleX Chat
+
+Open **Settings → Network & servers → Your servers → Add server**.
+
+1. Select the SMP/message server type. Paste the logged address with the public port `30281`, for example `smp://FINGERPRINT:PASSWORD@s.gotocrypto.finance:30281`. Run the app's server test and save.
+2. Select the XFTP/file server type. Paste the logged address with the public port `30443`, for example `xftp://FINGERPRINT:PASSWORD@s.gotocrypto.finance:30443`. Test and save.
+3. Select **Chat relay** and paste the link from the `chat-relay` logs. Tap **Test relay**, then **Save servers**. Enable **Use for new channels**. For an existing channel you own, open its info and choose **Chat relays → Add relay**.
+
+If you want new conversations and uploads to use your own infrastructure,
+disable the preset SMP and XFTP servers after the tests pass. Existing
+conversations keep their receiving queues. Use **Change receiving address**
+while the old server is online, or create a new invitation if the old queues
+were deleted. Test a new conversation and send a file from one client to another.
+
+### 6. Configure and test voice and video
+
+Read the credentials in a private terminal:
+
+```sh
+kubectl -n simplex get secret simplex-turn-auth \
+  -o jsonpath='{.data.TURN_USERNAME}' | base64 -d
+printf '\n'
+kubectl -n simplex get secret simplex-turn-auth \
+  -o jsonpath='{.data.TURN_PASSWORD}' | base64 -d
+printf '\n'
+```
+
+On both devices, open **Settings → Audio & video calls → WebRTC ICE servers**.
+Enable **Configure ICE servers**, replace the preset entries with these lines,
+substitute the actual username and password, and save.
 
 ```text
 stun:s.gotocrypto.finance:33478
-turn:USERNAME:PASSWORD@s.gotocrypto.finance:33478
+turn:USERNAME:PASSWORD@s.gotocrypto.finance:33478?transport=udp
+turn:USERNAME:PASSWORD@s.gotocrypto.finance:33478?transport=tcp
 ```
 
-Keep **Always use relay** off for peer-to-peer with TURN fallback. Enable it temporarily on both devices for a test call between two different networks to verify your TURN relay.
+Enable **Always use relay** temporarily on both devices and test a call between
+two different networks, such as Wi-Fi and mobile data. Check for audio in both
+directions. After the test, turn it off for direct calls with your TURN server
+as fallback, or leave it on to route calls through TURN.
 
-## Networking
+See the SimpleX guides for [server settings](https://simplex.chat/docs/guide/app-settings.html#network--servers),
+[channels](https://simplex.chat/docs/guide/channels.html#chat-relays) and
+[audio and video calls](https://simplex.chat/docs/guide/audio-video-calls.html#advanced-call-settings).
+
+## SMP-only networking
 
 Expose inbound TCP `5223` and point `server.address` to the load balancer with an A/AAAA record. SMP is raw TLS/TCP, so an ordinary HTTP Ingress is not used. Do not expose the administrative control port `5224`.
 
